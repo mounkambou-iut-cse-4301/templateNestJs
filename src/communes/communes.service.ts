@@ -486,6 +486,7 @@ export class CommunesService {
           departementId: true,
           regionId: true,
           is_verified: true,
+          communeUrl:true,
           is_block: true,
           arrondissement: { select: { id: true, nom: true, departementId: true } },
           departement: { select: { id: true, nom: true, regionId: true } }, // utile côté UI
@@ -658,6 +659,7 @@ async create(dto: CreateCommuneDto) {
         departementId: true,
         departement: true,
         regionId: true,
+        communeUrl:true,
         region: true,
         typeCommuneId: true,
         typeCommune: true,
