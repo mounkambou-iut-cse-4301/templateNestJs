@@ -25,10 +25,12 @@ import { PortailsModule } from './portails/portails.module';
 import { HealthModule } from './health/health.module';
 import { SettingsModule } from './settings/settings.module';
 import { SyncModule } from './sync/sync.module';
+import { ScheduleModule } from '@nestjs/schedule';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }), // rend ConfigService dispo partout
+     ScheduleModule.forRoot(),
     PrismaModule,
     UsersModule,
     RegionsModule,
