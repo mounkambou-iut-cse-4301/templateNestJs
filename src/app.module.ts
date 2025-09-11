@@ -24,6 +24,7 @@ import { ExportsModule } from './exports/exports.module';
 import { PortailsModule } from './portails/portails.module';
 import { HealthModule } from './health/health.module';
 import { SettingsModule } from './settings/settings.module';
+import { SyncModule } from './sync/sync.module';
 
 @Module({
   imports: [
@@ -51,7 +52,8 @@ import { SettingsModule } from './settings/settings.module';
     ExportsModule,
     PortailsModule,
     HealthModule,
-    SettingsModule
+    SettingsModule,
+    SyncModule
   ],
 })
 export class AppModule {}
