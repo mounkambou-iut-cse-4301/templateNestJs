@@ -26,6 +26,7 @@ import { HealthModule } from './health/health.module';
 import { SettingsModule } from './settings/settings.module';
 import { SyncModule } from './sync/sync.module';
 import { ScheduleModule } from '@nestjs/schedule';
+import { SyncDomaineSousdomaineCompetenceModule } from './sync-domaine-sousdomaine-competence/sync-domaine-sousdomaine-competence.module';
 
 @Module({
   imports: [
@@ -55,7 +56,8 @@ import { ScheduleModule } from '@nestjs/schedule';
     PortailsModule,
     HealthModule,
     SettingsModule,
-    SyncModule
+    SyncModule,
+    SyncDomaineSousdomaineCompetenceModule
   ],
 })
 export class AppModule {}

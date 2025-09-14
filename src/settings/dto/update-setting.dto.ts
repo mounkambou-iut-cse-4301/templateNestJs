@@ -11,6 +11,7 @@ export class UpdateSettingDto {
   )
   @IsOptional()
   @ValidateIf((o) => o.centralServerUrl !== null)
-  @IsUrl({ require_protocol: true }, { message: 'URL invalide' })
-  centralServerUrl?: string | null;
+ // @IsUrl({ require_protocol: true }, { message: 'URL invalide' })
+   
+      centralServerUrl?: string | null;
 }
