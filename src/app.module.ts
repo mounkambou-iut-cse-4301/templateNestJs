@@ -27,6 +27,7 @@ import { SettingsModule } from './settings/settings.module';
 import { SyncModule } from './sync/sync.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { SyncDomaineSousdomaineCompetenceModule } from './sync-domaine-sousdomaine-competence/sync-domaine-sousdomaine-competence.module';
+import { SyncTypesModule } from './sync-types/sync-types.module';
 
 @Module({
   imports: [
@@ -57,7 +58,8 @@ import { SyncDomaineSousdomaineCompetenceModule } from './sync-domaine-sousdomai
     HealthModule,
     SettingsModule,
     SyncModule,
-    SyncDomaineSousdomaineCompetenceModule
+    SyncDomaineSousdomaineCompetenceModule,
+    SyncTypesModule
   ],
 })
 export class AppModule {}
