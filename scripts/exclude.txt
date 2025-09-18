@@ -1,0 +1,7 @@
+.git
+.gitignore
+README.md
+*.bat
+deploy\
+node_modules\.bin\
+node_modules\.cache\
