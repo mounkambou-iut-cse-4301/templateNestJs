@@ -28,6 +28,8 @@ import { SyncModule } from './sync/sync.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { SyncDomaineSousdomaineCompetenceModule } from './sync-domaine-sousdomaine-competence/sync-domaine-sousdomaine-competence.module';
 import { SyncTypesModule } from './sync-types/sync-types.module';
+import { SyncGeoModule } from './sync-geo/sync-geo.module';
+import { SyncAuthModule } from './sync-auth/sync-auth.module';
 
 @Module({
   imports: [
@@ -59,7 +61,9 @@ import { SyncTypesModule } from './sync-types/sync-types.module';
     SettingsModule,
     SyncModule,
     SyncDomaineSousdomaineCompetenceModule,
-    SyncTypesModule
+    SyncTypesModule,
+    SyncGeoModule,
+    SyncAuthModule
   ],
 })
 export class AppModule {}

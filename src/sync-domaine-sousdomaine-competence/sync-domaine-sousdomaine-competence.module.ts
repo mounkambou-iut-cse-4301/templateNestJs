@@ -1,3 +1,4 @@
+// src/sync-domaine-sousdomaine-competence/sync-domaine-sousdomaine-competence.module.ts
 import { Module } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
 import { HttpModule } from '@nestjs/axios';
@@ -14,6 +15,6 @@ import { PrismaModule } from '../prisma/prisma.module';
   ],
   controllers: [SyncDomaineSousdomaineCompetenceController],
   providers: [RefsSyncService],
-  exports: [],
+  exports: [RefsSyncService], // ⬅️ IMPORTANT: on exporte le provider
 })
 export class SyncDomaineSousdomaineCompetenceModule {}

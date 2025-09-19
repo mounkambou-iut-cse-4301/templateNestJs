@@ -6,8 +6,8 @@ import { UpdateSettingDto } from './dto/update-setting.dto';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { NotBlockedGuard } from 'src/auth/guards/not-blocked.guard';
 
-@ApiBearerAuth('JWT-auth')
-@UseGuards(JwtAuthGuard, NotBlockedGuard)
+// @ApiBearerAuth('JWT-auth')
+// @UseGuards(JwtAuthGuard, NotBlockedGuard)
 @ApiTags('Settings')
 @Controller('api/v1/settings')
 export class SettingsController {

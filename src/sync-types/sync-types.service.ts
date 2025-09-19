@@ -6,15 +6,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { firstValueFrom } from 'rxjs';
 
 const TZ = process.env.APP_TIMEZONE || 'Africa/Douala';
-
-// Lock 64-bit (simple, sans séparateurs exotiques)
-const LOCK_SYNC_TYPES = 0x54595045n; // "TYPE" en hex
-
-// Batching
+const LOCK_SYNC_TYPES = 0x54595045n;
 const UPSERT_CHUNK_SIZE = Number(process.env.SYNC_TYPES_CHUNK_SIZE || 100);
 const BATCH_SLEEP_MS    = Number(process.env.SYNC_TYPES_BATCH_SLEEP_MS || 150);
-
-// Endpoint central (configurable)
 const SYNC_TYPES_ENDPOINT = process.env.SYNC_TYPES_ENDPOINT || '/sync/types/all';
 
 type CentralTypeRow = {
@@ -25,7 +19,7 @@ type CentralTypeRow = {
   location?: any;
   images?: any[];
   attribus?: any[];
-  composant?: any[]; // tableau d'IDs (ou objets avec id) — on normalise
+  composant?: any[];
   domaineId?: number | string | null;
   sousdomaineId?: number | string | null;
   competenceId?: number | string | null;
@@ -35,7 +29,7 @@ type CentralTypeRow = {
 
 type CentralTypesPayload = {
   generatedAt: string;
-  items: CentralTypeRow[]; // format attendu côté central
+  items: CentralTypeRow[];
 };
 
 function toIdArray(input: any): number[] {
@@ -69,7 +63,6 @@ export class SyncTypesService {
     private readonly http: HttpService,
   ) {}
 
-  // ───────────────────────────── Utils ─────────────────────────────
   private async sleep(ms: number) { return new Promise((res) => setTimeout(res, ms)); }
 
   private joinUrl(base: string, path: string) {
@@ -93,10 +86,6 @@ export class SyncTypesService {
     try {
       const got: Array<{ pg_try_advisory_lock: boolean }> =
         await this.prisma.$queryRawUnsafe(`SELECT pg_try_advisory_lock(${key}) AS pg_try_advisory_lock;`);
-    //   if (!got?.[0]?.pg_try_advisory_lock) {
-    //     this.logger.warn('Lock déjà détenu — exécution ignorée.');
-    //     return undefined;
-    //   }
     } catch (e: any) {
       this.logger.error(`Échec acquisition lock: ${e?.message ?? e}`);
       throw e;
@@ -112,15 +101,18 @@ export class SyncTypesService {
     }
   }
 
-  // ─────────────────────────── Fetch central ─────────────────────────
   private async getCentralUrl(): Promise<string | null> {
     const setting = await this.prisma.setting.findFirst();
+    const fromDb  = setting?.centralServerUrl?.toString().trim() ?? '';
+    const fromEnv = (process.env.CENTRAL_SERVER_URL ?? '').toString().trim();
+
     if (!setting) {
-      await this.prisma.setting.create({ data: { id: 1, centralServerUrl: null } });
-      return null;
+      await this.prisma.setting.create({
+        data: { id: 1, centralServerUrl: fromDb || fromEnv || null },
+      });
     }
-    const url = (setting.centralServerUrl ?? '').toString().trim();
-    return url || null;
+    const url = fromDb || fromEnv;
+    return (url ? url.replace(/\/+$/, '') : null);
   }
 
   private async fetchAllTypes(): Promise<CentralTypeRow[]> {
@@ -130,7 +122,7 @@ export class SyncTypesService {
 
     const resp = await firstValueFrom(
       this.http.get(url, {
-        headers: { 'Content-Type': 'application/json' }, // pas de bearer
+        headers: { 'Content-Type': 'application/json' },
         timeout: 20_000,
         maxBodyLength: Infinity,
       }),
@@ -141,8 +133,6 @@ export class SyncTypesService {
     }
 
     const data = (resp.data ?? {}) as Partial<CentralTypesPayload> | any;
-
-    // Supporte soit {generatedAt, items: [...]}, soit directement [...]
     const items: CentralTypeRow[] = Array.isArray(data)
       ? data
       : Array.isArray(data.items)
@@ -151,19 +141,16 @@ export class SyncTypesService {
     return items;
   }
 
-  // ────────────────────── Préparation & validations ──────────────────────
   private normalizeCentralRow(row: CentralTypeRow) {
     const id = Number(row.id);
     const name = String(row.name ?? '').trim();
     const description = row.description == null ? null : String(row.description);
     const type = String(row.type ?? '').toUpperCase() === 'COMPLEXE' ? 'COMPLEXE' : 'SIMPLE';
 
-    // coercitions "safe" (on ne tord pas la donnée du central, juste types JS)
     const location = isPlainObject(row.location) ? row.location : {};
     const images = Array.isArray(row.images) ? row.images : [];
     const attribus = Array.isArray(row.attribus) ? row.attribus : [];
 
-    // composant : liste d’IDs
     const composantIds = toIdArray(row.composant);
 
     const domaineId      = row.domaineId      == null ? null : Number(row.domaineId);
@@ -192,7 +179,6 @@ export class SyncTypesService {
     };
   }
 
-  // ─────────────────────────── Upsert (2 passes) ───────────────────────────
   private async upsertBaseTypes(types: ReturnType<SyncTypesService['normalizeCentralRow']>[]) {
     if (!types.length) return;
 
@@ -208,7 +194,7 @@ export class SyncTypesService {
           location: t.location,
           images: t.images,
           attribus: t.attribus,
-          composant: [], // phase 1 : on ne renseigne PAS les composants
+          composant: [],
           domaineId: t.domaineId,
           sousdomaineId: t.sousdomaineId,
           competenceId: t.competenceId,
@@ -252,7 +238,6 @@ export class SyncTypesService {
       const chunk = accepted.slice(i, i + UPSERT_CHUNK_SIZE);
 
       const ops = chunk.map((t) => {
-        // on ne garde que les composants qui appartiennent aussi au set accepté
         const cleanChildren = t.composantIds.filter((id) => acceptedIds.has(id));
         return this.prisma.typeInfrastructure.update({
           where: { id: t.id },
@@ -269,29 +254,21 @@ export class SyncTypesService {
     }
   }
 
-  // ─────────────────────────────── Run public ───────────────────────────────
-  /**
-   * Renvoie un récap (counts) ; tout est protégé par lock + batch + 2 passes.
-   */
   async runOnce() {
     this.logger.log('Démarrage sync types (infrastructure)…');
 
     return await this.withAdvisoryLock(LOCK_SYNC_TYPES, async () => {
-      // 1) fetch
       const raw = await this.fetchAllTypes();
       this.logger.log(`Central → types reçus: ${raw.length}`);
 
-      // 2) normaliser
       const normalized = raw.map((r) => this.normalizeCentralRow(r));
 
-      // 3) FK presence : exiger domaineId/sousdomaineId/competenceId (non null)
       const hasAllFks = normalized.filter(
         (t) => typeof t.domaineId === 'number' && typeof t.sousdomaineId === 'number' && typeof t.competenceId === 'number',
       );
       const fkMissing = normalized.length - hasAllFks.length;
       if (fkMissing > 0) this.logger.warn(`Types ignorés (FK nulls): ${fkMissing}`);
 
-      // 4) FKs existent localement ?
       const fkSets = await this.loadExistingFkSets();
       const eligible = hasAllFks.filter(
         (t) => fkSets.domaines.has(t.domaineId!) && fkSets.sous.has(t.sousdomaineId!) && fkSets.comp.has(t.competenceId!),
@@ -304,10 +281,8 @@ export class SyncTypesService {
         return { ok: true, received: raw.length, eligible: 0, imported: 0, updatedComponents: 0, skipped: fkMissing + fkNotFound };
       }
 
-      // 5) PASS 1 : upsert sans composants
       await this.upsertBaseTypes(eligible);
 
-      // 6) PASS 2 : update composants exactement (en filtrant sur le set importé)
       const acceptedIds = new Set(eligible.map((t) => t.id));
       await this.updateComponentsExactly(eligible, acceptedIds);
 
@@ -323,23 +298,14 @@ export class SyncTypesService {
     });
   }
 
-  // ────────────────────────────── Planification ─────────────────────────────
-  /**
-   * Tous les jours à 13:00 (TZ), on planifie un délai aléatoire (par défaut 5 min → 3 h)
-   * pour exécuter la synchro et éviter que toutes les communes tapent le central en même temps.
-   * BORNES configurables :
-   *   - SYNC_TYPES_MIN_DELAY_MS (min 1 minute)
-   *   - SYNC_TYPES_MAX_DELAY_MS (doit être > min)
-   */
   @Cron('0 13 * * *', { timeZone: TZ })
   async scheduleDaily() {
     try {
-      const MIN_MS = Math.max(60_000, Number(process.env.SYNC_TYPES_MIN_DELAY_MS ?? 5 * 60 * 1000)); // ≥ 1 min
+      const MIN_MS = Math.max(60_000, Number(process.env.SYNC_TYPES_MIN_DELAY_MS ?? 5 * 60 * 1000));
       const MAX_MS = Math.max(MIN_MS + 60_000, Number(process.env.SYNC_TYPES_MAX_DELAY_MS ?? 3 * 60 * 60 * 1000));
 
       const delay = Math.floor(MIN_MS + Math.random() * (MAX_MS - MIN_MS + 1));
 
-      // annuler un précédent timer éventuel
       if (this.pendingTimeout) {
         clearTimeout(this.pendingTimeout);
         this.pendingTimeout = undefined;
@@ -365,7 +331,6 @@ export class SyncTypesService {
         }
       }, delay);
 
-      // ne garde pas le process éveillé juste pour le timer
       this.pendingTimeout.unref?.();
     } catch (e: any) {
       this.logger.error(`Échec de la planification (types): ${e?.message ?? e}`, e?.stack);
