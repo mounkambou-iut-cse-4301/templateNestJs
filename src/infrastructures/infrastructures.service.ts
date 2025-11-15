@@ -3712,7 +3712,7 @@ export class InfrastructuresService {
           domaineId: true, domaine: { select: { id: true, nom: true, code: true } },
           sousdomaineId: true, sousdomaine: { select: { id: true, nom: true, code: true } },
           competenceId: true, competence: { select: { id: true, name: true } },
-          location: true, images: true, attribus: true, composant: true,
+          location: true, attribus: true, composant: true,
           created_at: true, updated_at: true,
         },
       }),
