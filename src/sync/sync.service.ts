@@ -122,7 +122,7 @@ export class SyncService implements OnModuleInit {
       where: {
         id_parent: null as any,
         is_synchronized: false,
-        created_at: { lte: cutoff },
+        // created_at: { lte: cutoff },
       },
       orderBy: { id: 'asc' },
       take: limit,
