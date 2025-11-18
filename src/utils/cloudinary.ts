@@ -36,7 +36,7 @@ export const uploadImageToCloudinary = async (
   data: string,
   folder: string
 ): Promise<string> => {
-   return data;
+  //  return data;
   const isPdf = data.startsWith('data:application/pdf');
   if (/^data:(image\/.+|application\/pdf);base64,/.test(data)) {
     const res = await cloudinary.uploader.upload(data, {
