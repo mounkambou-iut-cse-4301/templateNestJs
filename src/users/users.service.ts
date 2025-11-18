@@ -802,43 +802,34 @@ async create(dto: CreateUserDto) {
       where: { telephone: dto.telephone },
       select: { id: true },
     });
-    if (telExists) {
-      throw new BadRequestException({ message: 'Numéro de téléphone déjà utilisé.' });
-    }
+    if (telExists) throw new BadRequestException({ message: 'Numéro de téléphone déjà utilisé.' });
 
     const emailExists = await this.prisma.utilisateur.findUnique({
       where: { email: dto.email },
       select: { id: true },
     });
-    if (emailExists) {
-      throw new BadRequestException({ message: 'Adresse email déjà utilisée.' });
-    }
+    if (emailExists) throw new BadRequestException({ message: 'Adresse email déjà utilisée.' });
 
     const hash = await bcrypt.hash(dto.mot_de_passe, 10);
-    let photoUrl: string | undefined;
-    if (dto.photoBase64) {
-      // ton comportement actuel : garder la valeur brute
-      photoUrl = dto.photoBase64 as unknown as string;
-    }
+    const photoUrl = dto.photoBase64 ? (dto.photoBase64 as unknown as string) : undefined;
 
     try {
-      // Transaction avec verrou de table (Postgres)
       const created = await this.prisma.$transaction(async (tx) => {
-        // Verrouiller la table pour empêcher concurrents d'obtenir le même MAX(id)
-        // ⚠️ LOCK TABLE bloque la table pour la durée de la transaction.
-        await tx.$executeRawUnsafe('LOCK TABLE utilisateur IN EXCLUSIVE MODE');
+        // Advisory lock (transaction-scoped) - choose a stable numeric key.
+        // Change 987654321 to any integer unique to this lock in your app.
+        await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock($1)', 987654321);
 
-        // Récupérer le plus grand id existant
+        // Find last id in transaction
         const last = await tx.utilisateur.findFirst({
           orderBy: { id: 'desc' },
           select: { id: true },
         });
         const nextId = (last?.id ?? 0) + 1;
 
-        // Créer en forçant l'id calculé
+        // Create user forcing id
         const user = await tx.utilisateur.create({
           data: {
-            id: nextId, // insertion explicite de l'id
+            id: nextId,
             nom: dto.nom,
             email: dto.email,
             mot_de_passe: hash,
@@ -855,32 +846,26 @@ async create(dto: CreateUserDto) {
 
         if (dto.roleId !== undefined && dto.roleId !== null) {
           const roleExists = await tx.role.count({ where: { id: dto.roleId } });
-          if (!roleExists) {
-            throw new BadRequestException({ message: 'Rôle invalide.' });
-          }
-          await tx.utilisateurRole.create({
-            data: { utilisateurId: user.id, roleId: dto.roleId },
-          });
+          if (!roleExists) throw new BadRequestException({ message: 'Rôle invalide.' });
+          await tx.utilisateurRole.create({ data: { utilisateurId: user.id, roleId: dto.roleId } });
         }
 
         return user;
       });
 
-      // Envoi mail (comme dans ton code précédent)
+      // send email (optionnel)
       const subject = 'SIGCOM - Compte créé / Account created';
-      const message = `SIGCOM — Compte créé\n\nBonjour ${created.nom},\nVotre compte a été créé...`;
-      // await this.email.sendEmail(subject, message, created.email);
+      const message = `Bonjour ${created.nom},\nVotre compte a été créé. Email: ${created.email}`;
+      await this.email.sendEmail(subject, message, created.email);
 
       return created;
     } catch (e: any) {
-      // Gestion d'erreurs Prisma
       if (e?.code === 'P2002') {
         throw new BadRequestException({ message: 'Contrainte d’unicité violée (email ou téléphone).' });
       }
       throw e;
     }
   }
-  
   async findOne(id: number) {
     const user = await this.prisma.utilisateur.findUnique({
       where: { id },
