@@ -342,7 +342,6 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
 
   private sleep(ms: number) { return new Promise(res => setTimeout(res, ms)); }
 
-  /** sanitizeComponents : transforme les composants pour assurer shape simple et enlever bigint/undefined */
   private sanitizeComponents(input: any): any[] {
     const arr = Array.isArray(input) ? input : [];
     const out: any[] = [];
@@ -368,10 +367,6 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     return out;
   }
 
-  /**
-   * Construire le payload à envoyer au central en respectant les types
-   * et en n'envoyant pas des BigInt bruts.
-   */
   private buildCentralCreatePayload(root: InfraRow) {
     const typeId = Number(root.id_type_infrastructure);
     const regionId = Number(root.regionId);
@@ -379,10 +374,8 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     const arrondissementId = Number(root.arrondissementId ?? NaN);
     const communeId = Number(root.communeId);
 
-    // attribus : doit exister (Json non-null dans Prisma)
     const attribus = (root.attribus && typeof root.attribus === 'object') ? root.attribus : {};
 
-    // composant : n'envoyer que si array avec éléments ; sinon null (réduit les risques)
     const composantsSanitized = Array.isArray(root.composant) && root.composant.length
       ? this.sanitizeComponents(root.composant)
       : null;
@@ -400,13 +393,26 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
       domaineId: root.domaineId ?? null,
       sousdomaineId: root.sousdomaineId ?? null,
       competenceId: root.competenceId ?? null,
-      utilisateurId: null, // spécification : on envoie null au central
+      // === CHANGEMENT ICI ===
+      // On n'envoie PAS utilisateurId = null. On n'ajoute le champ que s'il est un entier valide.
+      // Si central exige toujours un integer, fournir la valeur adéquate côté métier.
+      // (Si tu veux forcer 0 ou un fallback, dis-le.)
+      // utilisateurId: null, // <-- supprimé
       location: (root.location && typeof root.location === 'object') ? root.location : {},
       images: Array.isArray(root.images) ? root.images : [],
       attribus,
       composant: composantsSanitized,
       is_synchronized: true,
     };
+
+    // Ajoute utilisateurId seulement si c'est un entier valide
+    const uId = root.utilisateurId;
+    if (uId !== null && uId !== undefined) {
+      const uNum = Number(uId);
+      if (Number.isFinite(uNum)) {
+        payload.utilisateurId = uNum;
+      } // sinon on n'ajoute pas le champ (central won't receive it)
+    }
 
     return payload;
   }
@@ -452,7 +458,6 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     return rows as any;
   }
 
-  /** BFS pour collecter tous les ids du sous-arbre — renvoie string[] pour éviter BigInt issues */
   private async collectSubtreeIds(rootId: bigint | number | string): Promise<string[]> {
     const normalize = (v: any) => (typeof v === 'bigint' ? v.toString() : String(v));
     const all: string[] = [normalize(rootId)];
@@ -471,7 +476,6 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     return Array.from(new Set(all));
   }
 
-  /** Normalisation JSON-safe (bigint -> string, remove undefined, protect cycles) */
   private normalizeForJson(obj: any): any {
     const seen = new WeakSet();
     const convert = (v: any): any => {
@@ -491,48 +495,37 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     return convert(obj);
   }
 
-  /**
-   * Validation locale du payload pour éviter d'envoyer des requêtes 400 évitables.
-   * Retourne un tableau d'erreurs strings (vide si ok).
-   */
   private validatePayload(payload: any): string[] {
     const errs: string[] = [];
     if (!payload) {
       errs.push('Payload vide');
       return errs;
     }
-    // Champs critiques selon schema
     if (!Number.isFinite(payload.typeId)) errs.push('typeId absent ou invalide');
     if (!payload.name || typeof payload.name !== 'string' || payload.name.trim().length === 0) errs.push('name absent ou vide');
     if (!Number.isFinite(payload.regionId)) errs.push('regionId absent ou invalide');
     if (!Number.isFinite(payload.communeId)) errs.push('communeId absent ou invalide');
-    // attribus doit être objet (Prisma Json non-null)
     if (payload.attribus == null || typeof payload.attribus !== 'object') errs.push('attribus absent ou non-objet');
-    // optionnel: si utilisateurId doit être number non-null côté central, signale
-    if (payload.utilisateurId !== null && payload.utilisateurId !== undefined && !Number.isFinite(payload.utilisateurId)) {
+    // utilisateurId: volontairement non obligatoire — si présent, doit être integer
+    if (payload.utilisateurId !== undefined && payload.utilisateurId !== null && !Number.isFinite(payload.utilisateurId)) {
       errs.push('utilisateurId présent mais invalide');
     }
     return errs;
   }
 
-  /** Post to central with retry and rich logging of resp.data; abort early on 400 after logging */
   private async postToCentralWithRetry(centralBaseUrl: string, payload: any) {
     const base = centralBaseUrl.replace(/\/+$/, '');
     const url = `${base}/api/v1/infrastructures`;
 
-    // normalize (safe for JSON)
     const safePayload = this.normalizeForJson(payload);
 
-    // validate locally
     const validationErrors = this.validatePayload(safePayload);
     if (validationErrors.length) {
       const msg = `Validation payload failed: ${validationErrors.join('; ')}`;
       this.logger.error(msg);
-      // throw pour éviter envoyer une requête qui provoquera 400
       throw new Error(msg);
     }
 
-    // preview log (tronqué) — désactiver en prod si sensible
     try {
       const preview = JSON.stringify(safePayload, null, 2);
       this.logger.debug(`POST ${url} payload preview (truncated): ${preview.slice(0, 4000)}`);
@@ -564,7 +557,6 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
           } catch (e) {
             this.logger.error(`Central responded ${resp.status} ${resp.statusText} — body unavailable`);
           }
-          // si 400 => abort immédiatement (validation côté central)
           if (resp.status === 400) {
             const ex = new Error(`Central 400: ${JSON.stringify(resp.data)}`);
             (ex as any).response = resp;
