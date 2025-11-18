@@ -3483,6 +3483,33 @@ const infraFullSelect = {
   created_at: true, updated_at: true,
 } as const;
 
+const MAX_SIGNED_BIGINT = BigInt('9223372036854775807');
+
+function buildLocalIdString(communeId: number, tsMs: number, rnd3: number) {
+  return `${communeId}${tsMs}${String(rnd3).padStart(3, '0')}`;
+}
+
+function generateCandidateLocalBigInt(communeId: number): bigint {
+  const tsMs = Date.now(); // millisecondes
+  const rnd3 = Math.floor(Math.random() * 900) + 100; // 100..999
+  const s = buildLocalIdString(communeId, tsMs, rnd3);
+  const big = BigInt(s);
+  if (big > MAX_SIGNED_BIGINT) throw new Error('Generated id too large for signed 64-bit');
+  return big;
+}
+
+async function ensureUniqueLocalId(prisma: any, communeId: number, maxAttempts = 10): Promise<bigint> {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const candidate = generateCandidateLocalBigInt(communeId);
+    // prisma.findUnique accepte bigint si le champ est BigInt
+    const existing = await prisma.infrastructure.findUnique({ where: { id: candidate } });
+    if (!existing) return candidate;
+    // very small jitter and retry
+    await new Promise(r => setTimeout(r, 20 + Math.floor(Math.random() * 80)));
+  }
+  throw new Error(`Impossible de générer un id local unique après ${maxAttempts} tentatives`);
+}
+
 @Injectable()
 export class InfrastructuresService {
   private static readonly MAX_COMPONENT_DEPTH = 50;
@@ -3586,73 +3613,149 @@ export class InfrastructuresService {
     return out;
   }
 
+  // private async createComponentRecursive(
+  //   tx: any,
+  //   ctx: {
+  //     creatorId: number | null;
+  //     typeId: number;
+  //     regionId: number;
+  //     departementId: number;
+  //     arrondissementId: number;
+  //     communeId: number;
+  //     domaineId: number | null;
+  //     sousdomaineId: number | null;
+  //     competenceId: number | null;
+  //   },
+  //   comp: any,
+  //   parentId: bigint,
+  //   depth = 1,
+  // ): Promise<any> {
+  //   if (depth > InfrastructuresService.MAX_COMPONENT_DEPTH) {
+  //     throw new BadRequestException({ message: `Profondeur de composants excessive.`, messageE: `Component depth too large.` });
+  //   }
+
+  //   let effectiveTypeId = ctx.typeId;
+  //   const candidate = parseTypeIdCandidate(comp?.__typeRefId);
+  //   if (candidate !== null) {
+  //     try {
+  //       const ok = await tx.typeInfrastructure.count({ where: { id: candidate } });
+  //       if (ok) effectiveTypeId = candidate;
+  //     } catch { effectiveTypeId = ctx.typeId; }
+  //   }
+
+  //   const child = await tx.infrastructure.create({
+  //     data: {
+  //       id_parent: parentId,
+  //       id_type_infrastructure: effectiveTypeId,
+  //       name: comp?.name,
+  //       description: comp?.description ?? null,
+  //       existing_infrastructure: this.getExistingFlag(comp), // <-- respecte l'input
+  //       type: comp?.type === 'COMPLEXE' ? 'COMPLEXE' : 'SIMPLE',
+  //       regionId: ctx.regionId,
+  //       departementId: ctx.departementId,
+  //       arrondissementId: ctx.arrondissementId,
+  //       communeId: ctx.communeId,
+  //       domaineId: ctx.domaineId,
+  //       sousdomaineId: ctx.sousdomaineId,
+  //       competenceId: ctx.competenceId,
+  //       utilisateurId: ctx.creatorId,
+  //       location: ensureObject(comp?.location),
+  //       images: ensureArray(comp?.images),
+  //       attribus: ensureObject(comp?.attribus),
+  //       composant: [],
+  //     },
+  //     select: { id: true },
+  //   });
+
+  //   const enrichedChildren: any[] = [];
+  //   if (Array.isArray(comp?.composant) && comp.composant.length) {
+  //     for (const sub of comp.composant) {
+  //       const childCtx = { ...ctx, typeId: effectiveTypeId };
+  //       const enriched = await this.createComponentRecursive(tx, childCtx, sub, child.id, depth + 1);
+  //       enrichedChildren.push(enriched);
+  //     }
+  //     await tx.infrastructure.update({ where: { id: child.id }, data: { composant: enrichedChildren }, select: { id: true } });
+  //   }
+
+  //   const { __typeRefId, ...compOut } = comp;
+  //   return { ...compOut, id: toStrId(child.id), composant: enrichedChildren };
+  // }
+
   private async createComponentRecursive(
-    tx: any,
-    ctx: {
-      creatorId: number | null;
-      typeId: number;
-      regionId: number;
-      departementId: number;
-      arrondissementId: number;
-      communeId: number;
-      domaineId: number | null;
-      sousdomaineId: number | null;
-      competenceId: number | null;
-    },
-    comp: any,
-    parentId: bigint,
-    depth = 1,
-  ): Promise<any> {
-    if (depth > InfrastructuresService.MAX_COMPONENT_DEPTH) {
-      throw new BadRequestException({ message: `Profondeur de composants excessive.`, messageE: `Component depth too large.` });
-    }
-
-    let effectiveTypeId = ctx.typeId;
-    const candidate = parseTypeIdCandidate(comp?.__typeRefId);
-    if (candidate !== null) {
-      try {
-        const ok = await tx.typeInfrastructure.count({ where: { id: candidate } });
-        if (ok) effectiveTypeId = candidate;
-      } catch { effectiveTypeId = ctx.typeId; }
-    }
-
-    const child = await tx.infrastructure.create({
-      data: {
-        id_parent: parentId,
-        id_type_infrastructure: effectiveTypeId,
-        name: comp?.name,
-        description: comp?.description ?? null,
-        existing_infrastructure: this.getExistingFlag(comp), // <-- respecte l'input
-        type: comp?.type === 'COMPLEXE' ? 'COMPLEXE' : 'SIMPLE',
-        regionId: ctx.regionId,
-        departementId: ctx.departementId,
-        arrondissementId: ctx.arrondissementId,
-        communeId: ctx.communeId,
-        domaineId: ctx.domaineId,
-        sousdomaineId: ctx.sousdomaineId,
-        competenceId: ctx.competenceId,
-        utilisateurId: ctx.creatorId,
-        location: ensureObject(comp?.location),
-        images: ensureArray(comp?.images),
-        attribus: ensureObject(comp?.attribus),
-        composant: [],
-      },
-      select: { id: true },
-    });
-
-    const enrichedChildren: any[] = [];
-    if (Array.isArray(comp?.composant) && comp.composant.length) {
-      for (const sub of comp.composant) {
-        const childCtx = { ...ctx, typeId: effectiveTypeId };
-        const enriched = await this.createComponentRecursive(tx, childCtx, sub, child.id, depth + 1);
-        enrichedChildren.push(enriched);
-      }
-      await tx.infrastructure.update({ where: { id: child.id }, data: { composant: enrichedChildren }, select: { id: true } });
-    }
-
-    const { __typeRefId, ...compOut } = comp;
-    return { ...compOut, id: toStrId(child.id), composant: enrichedChildren };
+  tx: any,
+  ctx: {
+    creatorId: number | null;
+    typeId: number;
+    regionId: number;
+    departementId: number;
+    arrondissementId: number;
+    communeId: number;
+    domaineId: number | null;
+    sousdomaineId: number | null;
+    competenceId: number | null;
+  },
+  comp: any,
+  parentId: bigint,
+  depth = 1,
+): Promise<any> {
+  if (depth > InfrastructuresService.MAX_COMPONENT_DEPTH) {
+    throw new BadRequestException({ message: `Profondeur de composants excessive.`, messageE: `Component depth too large.` });
   }
+
+  // determine effective typeId (comme avant)
+  let effectiveTypeId = ctx.typeId;
+  const candidate = parseTypeIdCandidate(comp?.__typeRefId);
+  if (candidate !== null) {
+    try {
+      const ok = await tx.typeInfrastructure.count({ where: { id: candidate } });
+      if (ok) effectiveTypeId = candidate;
+    } catch { effectiveTypeId = ctx.typeId; }
+  }
+
+  // --- NOUVEAU : générer un id local unique pour cet enfant
+  const localChildId: bigint = await ensureUniqueLocalId(tx as any /* prisma transaction */, ctx.communeId);
+
+  const child = await tx.infrastructure.create({
+    data: {
+      // fournis explicitement l'id local
+      id: localChildId,
+      id_parent: parentId,
+      id_type_infrastructure: effectiveTypeId,
+      name: comp?.name,
+      description: comp?.description ?? null,
+      existing_infrastructure: this.getExistingFlag(comp),
+      type: comp?.type === 'COMPLEXE' ? 'COMPLEXE' : 'SIMPLE',
+      regionId: ctx.regionId,
+      departementId: ctx.departementId,
+      arrondissementId: ctx.arrondissementId,
+      communeId: ctx.communeId,
+      domaineId: ctx.domaineId,
+      sousdomaineId: ctx.sousdomaineId,
+      competenceId: ctx.competenceId,
+      utilisateurId: ctx.creatorId,
+      location: ensureObject(comp?.location),
+      images: ensureArray(comp?.images),
+      attribus: ensureObject(comp?.attribus),
+      composant: [], // on remplira après création récursive
+    },
+    select: { id: true },
+  });
+
+  const enrichedChildren: any[] = [];
+  if (Array.isArray(comp?.composant) && comp.composant.length) {
+    for (const sub of comp.composant) {
+      const childCtx = { ...ctx, typeId: effectiveTypeId };
+      const enriched = await this.createComponentRecursive(tx, childCtx, sub, child.id, depth + 1);
+      enrichedChildren.push(enriched);
+    }
+    await tx.infrastructure.update({ where: { id: child.id }, data: { composant: enrichedChildren }, select: { id: true } });
+  }
+
+  // enlever __typeRefId si présent et conserver le toStrId
+  const { __typeRefId, ...compOut } = comp;
+  return { ...compOut, id: toStrId(child.id), composant: enrichedChildren };
+}
+
 
   /* ---------- LIST ---------- */
   async list(params: {
@@ -3742,8 +3845,9 @@ async create(dto: CreateInfrastructureDto, currentUserId?: number) {
   for (const c of ensureArray(dto.composant)) {
     normalizedComponents.push(await this.normalizeComponentTree(c, `${parentFolder}/components`, 1, true));
   }
-
+const localParentId: bigint = await ensureUniqueLocalId(this.prisma, dto.communeId);
   const dataParent: any = {
+    id: localParentId,
     id_parent: null,
     id_type_infrastructure: dto.typeId,
     name: dto.name,

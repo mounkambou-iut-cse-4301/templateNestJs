@@ -275,7 +275,6 @@
 //   }
 // }
 
-
 // src/sync/sync.service.ts
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
@@ -376,11 +375,13 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
 
     const attribus = (root.attribus && typeof root.attribus === 'object') ? root.attribus : {};
 
+    // IMPORTANT: sanitizeComponents intentionally doesn't include any 'id' fields.
     const composantsSanitized = Array.isArray(root.composant) && root.composant.length
       ? this.sanitizeComponents(root.composant)
       : null;
 
     const payload: any = {
+       id: root.id ?? undefined, 
       typeId: Number.isFinite(typeId) ? typeId : null,
       name: String(root.name ?? ''),
       description: root.description ?? null,
@@ -393,11 +394,7 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
       domaineId: root.domaineId ?? null,
       sousdomaineId: root.sousdomaineId ?? null,
       competenceId: root.competenceId ?? null,
-      // === CHANGEMENT ICI ===
-      // On n'envoie PAS utilisateurId = null. On n'ajoute le champ que s'il est un entier valide.
-      // Si central exige toujours un integer, fournir la valeur adéquate côté métier.
-      // (Si tu veux forcer 0 ou un fallback, dis-le.)
-      // utilisateurId: null, // <-- supprimé
+      // Do NOT send utilisateurId=null — only include it when valid integer
       location: (root.location && typeof root.location === 'object') ? root.location : {},
       images: Array.isArray(root.images) ? root.images : [],
       attribus,
@@ -405,13 +402,10 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
       is_synchronized: true,
     };
 
-    // Ajoute utilisateurId seulement si c'est un entier valide
     const uId = root.utilisateurId;
     if (uId !== null && uId !== undefined) {
       const uNum = Number(uId);
-      if (Number.isFinite(uNum)) {
-        payload.utilisateurId = uNum;
-      } // sinon on n'ajoute pas le champ (central won't receive it)
+      if (Number.isFinite(uNum)) payload.utilisateurId = uNum;
     }
 
     return payload;
@@ -495,6 +489,21 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     return convert(obj);
   }
 
+/** Remove local id-like keys so central can create its own ids */
+private stripIdsRecursive(obj: any, rootObj?: any): any {
+  if (obj === null || obj === undefined) return obj;
+  if (typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) return obj.map(x => this.stripIdsRecursive(x, rootObj));
+  const out: any = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if ((k === 'id' && obj === rootObj) || k === '__typeRefId') continue;
+    if (k === 'id_parent') continue;
+    // if nested composant is an array, we still recurse
+    out[k] = this.stripIdsRecursive(v, rootObj);
+  }
+  return out;
+}
+
   private validatePayload(payload: any): string[] {
     const errs: string[] = [];
     if (!payload) {
@@ -506,7 +515,6 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     if (!Number.isFinite(payload.regionId)) errs.push('regionId absent ou invalide');
     if (!Number.isFinite(payload.communeId)) errs.push('communeId absent ou invalide');
     if (payload.attribus == null || typeof payload.attribus !== 'object') errs.push('attribus absent ou non-objet');
-    // utilisateurId: volontairement non obligatoire — si présent, doit être integer
     if (payload.utilisateurId !== undefined && payload.utilisateurId !== null && !Number.isFinite(payload.utilisateurId)) {
       errs.push('utilisateurId présent mais invalide');
     }
@@ -517,9 +525,11 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     const base = centralBaseUrl.replace(/\/+$/, '');
     const url = `${base}/api/v1/infrastructures`;
 
+    // normalize and strip local ids
     const safePayload = this.normalizeForJson(payload);
+    const cleanedPayload = this.stripIdsRecursive(safePayload, safePayload);
 
-    const validationErrors = this.validatePayload(safePayload);
+    const validationErrors = this.validatePayload(cleanedPayload);
     if (validationErrors.length) {
       const msg = `Validation payload failed: ${validationErrors.join('; ')}`;
       this.logger.error(msg);
@@ -527,8 +537,8 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      const preview = JSON.stringify(safePayload, null, 2);
-      this.logger.debug(`POST ${url} payload preview (truncated): ${preview.slice(0, 4000)}`);
+      const preview = JSON.stringify(cleanedPayload, null, 2);
+      this.logger.debug(`POST ${url} cleaned payload preview (truncated): ${preview.slice(0, 4000)}`);
     } catch (e) {
       this.logger.debug('POST payload preview unavailable');
     }
@@ -536,7 +546,7 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     let lastErr: any = null;
     for (let attempt = 1; attempt <= this.HTTP_RETRY; attempt++) {
       try {
-        const obs$ = this.http.post(url, safePayload, {
+        const obs$ = this.http.post(url, cleanedPayload, {
           headers: {
             'Content-Type': 'application/json',
             'X-Sync-From': 'edge',
@@ -567,9 +577,7 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
         }
 
         const wait = this.HTTP_RETRY_BASE_MS * Math.pow(2, attempt - 1);
-        if (attempt < this.HTTP_RETRY) {
-          await this.sleep(wait);
-        }
+        if (attempt < this.HTTP_RETRY) await this.sleep(wait);
       }
     }
     throw lastErr ?? new Error('Échec postToCentral inconnu');
@@ -686,4 +694,3 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     }
   }
 }
-

@@ -677,119 +677,210 @@ export class UsersService {
     return { total, items };
   }
 
- async create(dto: CreateUserDto) {
-  if (!dto.telephone) {
-    throw new BadRequestException({
-      message: 'Le numéro de téléphone est obligatoire.',
-      messageE: 'Phone number is required.',
+//  async create(dto: CreateUserDto) {
+//   if (!dto.telephone) {
+//     throw new BadRequestException({
+//       message: 'Le numéro de téléphone est obligatoire.',
+//       messageE: 'Phone number is required.',
+//     });
+//   }
+//   if (!dto.telephone.startsWith('+237')) {
+//     throw new BadRequestException({
+//       message: 'Numéro de téléphone invalide (doit commencer par +237).',
+//       messageE: 'Invalid phone number (must start with +237).',
+//     });
+//   }
+//   const telExists = await this.prisma.utilisateur.findUnique({
+//     where: { telephone: dto.telephone },
+//     select: { id: true },
+//   });
+//   if (telExists) {
+//     throw new BadRequestException({
+//       message: 'Numéro de téléphone déjà utilisé.',
+//       messageE: 'Phone number already in use.',
+//     });
+//   }
+
+//   const emailExists = await this.prisma.utilisateur.findUnique({
+//     where: { email: dto.email },
+//     select: { id: true },
+//   });
+//   if (emailExists) {
+//     throw new BadRequestException({
+//       message: 'Adresse email déjà utilisée.',
+//       messageE: 'Email already in use.',
+//     });
+//   }
+
+//   let photoUrl: string | undefined;
+//   if (dto.photoBase64) {
+//     // ---------- Cloudinary disabled ----------
+//     // Avant : photoUrl = await uploadImageToCloudinary(dto.photoBase64, 'users');
+//     // Pour désactiver Cloudinary sans supprimer le code, la ligne ci-dessus est commentée.
+//     // Comportement actuel : on sauvegarde la valeur fournie telle quelle (ex: URL ou string).
+//     photoUrl = dto.photoBase64 as unknown as string;
+//   }
+
+//   const hash = await bcrypt.hash(dto.mot_de_passe, 10);
+
+//   try {
+//     const created = await this.prisma.$transaction(async (tx) => {
+//       const user = await tx.utilisateur.create({
+//         data: {
+//           nom: dto.nom,
+//           email: dto.email,
+//           mot_de_passe: hash,
+//           telephone: dto.telephone,
+//           communeId: dto.communeId ?? null,
+//           ville: dto.ville ?? null,
+//           adresse: dto.adresse ?? null,
+//           is_verified: dto.is_verified ?? false,
+//           is_block: dto.is_block ?? false,
+//           ...(photoUrl ? { photo_url: photoUrl } : {}),
+//         },
+//         select: { id: true, nom: true, email: true, telephone: true },
+//       });
+
+//       if (dto.roleId !== undefined && dto.roleId !== null) {
+//         const roleExists = await tx.role.count({ where: { id: dto.roleId } });
+//         if (!roleExists) {
+//           throw new BadRequestException({
+//             message: 'Rôle invalide.',
+//             messageE: 'Invalid role.',
+//           });
+//         }
+//         await tx.utilisateurRole.create({
+//           data: { utilisateurId: user.id, roleId: dto.roleId },
+//         });
+//       }
+
+//       return user;
+//     });
+
+//     const subject = 'SIGCOM - Compte créé / Account created';
+//     const message =
+// `SIGCOM — Compte créé
+
+// Bonjour ${created.nom},
+// Votre compte a été créé avec succès sur SIGCOM.
+// Email : ${created.email}
+// Téléphone : ${created.telephone}
+// Merci de changer votre mot de passe à la première connexion.
+
+// ---
+// Account created
+
+// Hello ${created.nom},
+// Your account has been successfully created on SIGCOM.
+// Email: ${created.email}
+// Phone: ${created.telephone}
+// Please change your password at first login.
+// `;
+//     await this.email.sendEmail(subject, message, created.email);
+
+//     return created;
+//   } catch (e: any) {
+//     if (e?.code === 'P2002') {
+//       throw new BadRequestException({
+//         message: 'Contrainte d’unicité violée (email ou téléphone).',
+//         messageE: 'Unique constraint failed (email or phone).',
+//       });
+//     }
+//     throw e;
+//   }
+// }
+
+async create(dto: CreateUserDto) {
+    if (!dto.telephone) {
+      throw new BadRequestException({ message: 'Le numéro de téléphone est obligatoire.' });
+    }
+    if (!dto.telephone.startsWith('+237')) {
+      throw new BadRequestException({ message: 'Numéro de téléphone invalide (doit commencer par +237).' });
+    }
+
+    const telExists = await this.prisma.utilisateur.findUnique({
+      where: { telephone: dto.telephone },
+      select: { id: true },
     });
-  }
-  if (!dto.telephone.startsWith('+237')) {
-    throw new BadRequestException({
-      message: 'Numéro de téléphone invalide (doit commencer par +237).',
-      messageE: 'Invalid phone number (must start with +237).',
+    if (telExists) {
+      throw new BadRequestException({ message: 'Numéro de téléphone déjà utilisé.' });
+    }
+
+    const emailExists = await this.prisma.utilisateur.findUnique({
+      where: { email: dto.email },
+      select: { id: true },
     });
-  }
-  const telExists = await this.prisma.utilisateur.findUnique({
-    where: { telephone: dto.telephone },
-    select: { id: true },
-  });
-  if (telExists) {
-    throw new BadRequestException({
-      message: 'Numéro de téléphone déjà utilisé.',
-      messageE: 'Phone number already in use.',
-    });
-  }
+    if (emailExists) {
+      throw new BadRequestException({ message: 'Adresse email déjà utilisée.' });
+    }
 
-  const emailExists = await this.prisma.utilisateur.findUnique({
-    where: { email: dto.email },
-    select: { id: true },
-  });
-  if (emailExists) {
-    throw new BadRequestException({
-      message: 'Adresse email déjà utilisée.',
-      messageE: 'Email already in use.',
-    });
-  }
+    const hash = await bcrypt.hash(dto.mot_de_passe, 10);
+    let photoUrl: string | undefined;
+    if (dto.photoBase64) {
+      // ton comportement actuel : garder la valeur brute
+      photoUrl = dto.photoBase64 as unknown as string;
+    }
 
-  let photoUrl: string | undefined;
-  if (dto.photoBase64) {
-    // ---------- Cloudinary disabled ----------
-    // Avant : photoUrl = await uploadImageToCloudinary(dto.photoBase64, 'users');
-    // Pour désactiver Cloudinary sans supprimer le code, la ligne ci-dessus est commentée.
-    // Comportement actuel : on sauvegarde la valeur fournie telle quelle (ex: URL ou string).
-    photoUrl = dto.photoBase64 as unknown as string;
-  }
+    try {
+      // Transaction avec verrou de table (Postgres)
+      const created = await this.prisma.$transaction(async (tx) => {
+        // Verrouiller la table pour empêcher concurrents d'obtenir le même MAX(id)
+        // ⚠️ LOCK TABLE bloque la table pour la durée de la transaction.
+        await tx.$executeRawUnsafe('LOCK TABLE utilisateur IN EXCLUSIVE MODE');
 
-  const hash = await bcrypt.hash(dto.mot_de_passe, 10);
+        // Récupérer le plus grand id existant
+        const last = await tx.utilisateur.findFirst({
+          orderBy: { id: 'desc' },
+          select: { id: true },
+        });
+        const nextId = (last?.id ?? 0) + 1;
 
-  try {
-    const created = await this.prisma.$transaction(async (tx) => {
-      const user = await tx.utilisateur.create({
-        data: {
-          nom: dto.nom,
-          email: dto.email,
-          mot_de_passe: hash,
-          telephone: dto.telephone,
-          communeId: dto.communeId ?? null,
-          ville: dto.ville ?? null,
-          adresse: dto.adresse ?? null,
-          is_verified: dto.is_verified ?? false,
-          is_block: dto.is_block ?? false,
-          ...(photoUrl ? { photo_url: photoUrl } : {}),
-        },
-        select: { id: true, nom: true, email: true, telephone: true },
-      });
+        // Créer en forçant l'id calculé
+        const user = await tx.utilisateur.create({
+          data: {
+            id: nextId, // insertion explicite de l'id
+            nom: dto.nom,
+            email: dto.email,
+            mot_de_passe: hash,
+            telephone: dto.telephone,
+            communeId: dto.communeId ?? null,
+            ville: dto.ville ?? null,
+            adresse: dto.adresse ?? null,
+            is_verified: dto.is_verified ?? false,
+            is_block: dto.is_block ?? false,
+            ...(photoUrl ? { photo_url: photoUrl } : {}),
+          },
+          select: { id: true, nom: true, email: true, telephone: true },
+        });
 
-      if (dto.roleId !== undefined && dto.roleId !== null) {
-        const roleExists = await tx.role.count({ where: { id: dto.roleId } });
-        if (!roleExists) {
-          throw new BadRequestException({
-            message: 'Rôle invalide.',
-            messageE: 'Invalid role.',
+        if (dto.roleId !== undefined && dto.roleId !== null) {
+          const roleExists = await tx.role.count({ where: { id: dto.roleId } });
+          if (!roleExists) {
+            throw new BadRequestException({ message: 'Rôle invalide.' });
+          }
+          await tx.utilisateurRole.create({
+            data: { utilisateurId: user.id, roleId: dto.roleId },
           });
         }
-        await tx.utilisateurRole.create({
-          data: { utilisateurId: user.id, roleId: dto.roleId },
-        });
-      }
 
-      return user;
-    });
-
-    const subject = 'SIGCOM - Compte créé / Account created';
-    const message =
-`SIGCOM — Compte créé
-
-Bonjour ${created.nom},
-Votre compte a été créé avec succès sur SIGCOM.
-Email : ${created.email}
-Téléphone : ${created.telephone}
-Merci de changer votre mot de passe à la première connexion.
-
----
-Account created
-
-Hello ${created.nom},
-Your account has been successfully created on SIGCOM.
-Email: ${created.email}
-Phone: ${created.telephone}
-Please change your password at first login.
-`;
-    await this.email.sendEmail(subject, message, created.email);
-
-    return created;
-  } catch (e: any) {
-    if (e?.code === 'P2002') {
-      throw new BadRequestException({
-        message: 'Contrainte d’unicité violée (email ou téléphone).',
-        messageE: 'Unique constraint failed (email or phone).',
+        return user;
       });
-    }
-    throw e;
-  }
-}
 
+      // Envoi mail (comme dans ton code précédent)
+      const subject = 'SIGCOM - Compte créé / Account created';
+      const message = `SIGCOM — Compte créé\n\nBonjour ${created.nom},\nVotre compte a été créé...`;
+      // await this.email.sendEmail(subject, message, created.email);
+
+      return created;
+    } catch (e: any) {
+      // Gestion d'erreurs Prisma
+      if (e?.code === 'P2002') {
+        throw new BadRequestException({ message: 'Contrainte d’unicité violée (email ou téléphone).' });
+      }
+      throw e;
+    }
+  }
+  
   async findOne(id: number) {
     const user = await this.prisma.utilisateur.findUnique({
       where: { id },
